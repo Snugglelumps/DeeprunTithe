@@ -8,9 +8,7 @@
 --       cards = { 12, 3, -1, 40, ... },  memos left in the deck, next one first
 --       last_day = "2026-11-19",         the last day a memo was shown, so it's once a day
 --   }
--- A card is a memo's number in memorandums. Negative cards are the spell rank memos:
--- -1 is spell_ranks[1]. One drawn when there's no spell rank to nag about is thrown away.
--- New memos join the deck at the next shuffle.
+-- A card is a memo's number in memorandums. New memos join the deck at the next shuffle.
 --
 -- The other two kinds: notices when you haven't paid (DeeprunNotices.lua), and
 -- communiques earned by paying (DeeprunCommuniques.lua).
@@ -83,15 +81,6 @@ local memorandums = {
 }
 
 
--- Only in the running when the player has a spell rank they could learn right now.
--- %s is the spell, like "Frostbolt (Rank 4)".
-local spell_ranks = {
-    [[Training records show you have not learned %s. Untrained employees are a liability. - Rebecca from HR]],
-    [[Your skills review is overdue. %s is waiting at your trainer. - Rebecca from HR]],
-    [[Reminder: %s is covered under your training plan. However you have not met your deductible..]],
-}
-
-
 local commercial = {
     [[Do you suffer from heavy bags? Too much junk? A nagging feeling you owe somebody something?]],
     [[Ask your Guild Master about Tithe.]],
@@ -111,119 +100,15 @@ local commercial = {
 
 
 ------------------------------------------------------------
--- Class trainer records
-------------------------------------------------------------
-
--- trainer_table (saved, account wide) maps a character to the spell ranks their
--- class trainer offered that they hadn't learned on their last visit:
---   trainer_table["Name"] = { { name = "Frostbolt", rank = "Rank 4", level = 20 }, ... }
--- Rebuilt on every visit and every purchase. Later, anything with level <= the
--- player's level is something they could learn right now.
-
-local trainer_open = false
-local scan_pending = false
-
-
-local function scan_trainer()
-    scan_pending = false
-
-    if not trainer_open or IsTradeskillTrainer() then
-        return
-    end
-
-    -- Hidden entries aren't listed, so make sure the ones we need are showing.
-    -- Only touched when off, so once they're on this doesn't fire TRAINER_UPDATE again.
-    if not GetTrainerServiceTypeFilter("available") then
-        SetTrainerServiceTypeFilter("available", 1)
-    end
-    if not GetTrainerServiceTypeFilter("unavailable") then
-        SetTrainerServiceTypeFilter("unavailable", 1)
-    end
-
-    local unlearned = {}
-
-    for i = 1, GetNumTrainerServices() do
-        local name, rank, service_type, is_expanded = GetTrainerServiceInfo(i)
-
-        if service_type == "header" and not is_expanded then
-            -- A collapsed section hides its spells. Open them all and scan again.
-            ExpandTrainerSkillLine(0)
-            return
-        end
-
-        if service_type == "available" or service_type == "unavailable" then
-            table.insert(unlearned, {
-                name = name,
-                rank = rank,
-                level = GetTrainerServiceLevelReq(i) or 0,
-            })
-        end
-    end
-
-    trainer_table = trainer_table or {}
-    trainer_table[GetUnitName("player", true)] = unlearned
-end
-
-
--- TRAINER_UPDATE can come in bursts, so scan once on the next frame
-local function queue_scan()
-    if not scan_pending then
-        scan_pending = true
-        C_Timer.After(0, scan_trainer)
-    end
-end
-
-
-local trainer_frame = CreateFrame("Frame")
-trainer_frame:RegisterEvent("TRAINER_SHOW")
-trainer_frame:RegisterEvent("TRAINER_UPDATE")
-trainer_frame:RegisterEvent("TRAINER_CLOSED")
-
-trainer_frame:SetScript("OnEvent", function(self, event)
-    if event == "TRAINER_SHOW" then
-        trainer_open = true
-        queue_scan()
-    elseif event == "TRAINER_UPDATE" then
-        queue_scan()
-    elseif event == "TRAINER_CLOSED" then
-        trainer_open = false
-    end
-end)
-
-
--- Spell ranks this character could learn right now but hasn't
-local function learnable_spell_ranks()
-    local learnable = {}
-    local unlearned = trainer_table and trainer_table[GetUnitName("player", true)]
-
-    if unlearned then
-        local player_level = UnitLevel("player")
-
-        for _, spell in ipairs(unlearned) do
-            if spell.level <= player_level then
-                table.insert(learnable, spell)
-            end
-        end
-    end
-
-    return learnable
-end
-
-
-------------------------------------------------------------
 -- Picking the memorandum
 ------------------------------------------------------------
 
--- Every memo and spell rank memo, in a random order
+-- Every memo, in a random order
 local function shuffled_deck()
     local cards = {}
 
     for memo_number = 1, #memorandums do
         table.insert(cards, memo_number)
-    end
-
-    for spell_memo_number = 1, #spell_ranks do
-        table.insert(cards, -spell_memo_number)
     end
 
     -- Swap each card with a random one at or before it, from the back of the deck to the front
@@ -236,36 +121,9 @@ local function shuffled_deck()
 end
 
 
--- A card's text, or nil if it doesn't apply right now.
--- A memo removed since the deck was shuffled is nil too.
-local function card_text(card)
-    if card > 0 then
-        return memorandums[card]
-    end
-
-    if spell_ranks[-card] == nil then
-        return nil
-    end
-
-    local learnable = learnable_spell_ranks()
-
-    if #learnable == 0 then
-        return nil
-    end
-
-    local spell = learnable[math.random(#learnable)]
-    local spell_text = spell.name
-
-    if spell.rank ~= "" then
-        spell_text = spell.name .. " (" .. spell.rank .. ")"
-    end
-
-    return string.format(spell_ranks[-card], spell_text)
-end
-
-
 -- The next memo off the deck, with a fresh shuffled deck when it runs out.
--- A card that doesn't apply right now is thrown away, and the next one is drawn.
+-- A card with no memo is thrown away, and the next one is drawn: a memo removed since
+-- the deck was shuffled, or a spell rank card (negative) left over from before those were dropped.
 local function draw_memo()
     while true do
         if #memo_deck.cards == 0 then
@@ -273,7 +131,7 @@ local function draw_memo()
         end
 
         local card = table.remove(memo_deck.cards, 1)
-        local text = card_text(card)
+        local text = memorandums[card]
 
         if text ~= nil then
             return text
