@@ -533,6 +533,81 @@ end
 
 
 ------------------------------------------------------------
+-- The warning on the bank's own Deposit
+------------------------------------------------------------
+
+-- Blizzard's Deposit button opens their GUILDBANK_DEPOSIT popup. When it does, a big warning
+-- hangs under it that says gold paid there isn't tithe, with a button to Pay Custom Tithe instead.
+-- Their popup still works. Withdraw is left alone.
+-- Anything that opens that popup gets the warning, so a bag addon that uses it does too.
+local deposit_warning = nil
+
+
+local function create_deposit_warning()
+    deposit_warning = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    deposit_warning:SetSize(420, 160)
+    deposit_warning:EnableMouse(true)
+    deposit_warning:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        tile = true,
+        tileSize = 32,
+        edgeSize = 32,
+        insets = { left = 11, right = 12, top = 12, bottom = 11 },
+    })
+
+    local title = deposit_warning:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    title:SetPoint("TOP", deposit_warning, "TOP", 0, -24)
+    title:SetText("This won't count as tithe!")
+    title:SetTextColor(1, 0.27, 0.27)
+
+    local alert_icon = deposit_warning:CreateTexture(nil, "ARTWORK")
+    alert_icon:SetSize(28, 28)
+    alert_icon:SetPoint("RIGHT", title, "LEFT", -8, 0)
+    alert_icon:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+    alert_icon:SetVertexColor(1, 0.27, 0.27)
+
+    local details = deposit_warning:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    details:SetPoint("TOP", title, "BOTTOM", 0, -12)
+    details:SetWidth(360)
+    details:SetSpacing(3)
+    details:SetText("Gold deposited this way isn't recorded, and won't lower what you owe. "
+        .. "Use |cffffd100Pay Custom Tithe|r instead.")
+
+    local custom_tithe_button = CreateFrame("Button", nil, deposit_warning, "UIPanelButtonTemplate")
+    custom_tithe_button:SetSize(160, 24)
+    custom_tithe_button:SetPoint("BOTTOM", deposit_warning, "BOTTOM", 0, 20)
+    custom_tithe_button:SetText("Pay Custom Tithe")
+    custom_tithe_button:SetScript("OnClick", function()
+        StaticPopup_Hide("GUILDBANK_DEPOSIT")
+        show_custom_tithe_frame()
+    end)
+
+    -- Blizzard reuses the same popup window for other things. It takes the warning down with it
+    -- when it closes, and this keeps the warning down when the window opens for something else.
+    deposit_warning:SetScript("OnHide", deposit_warning.Hide)
+end
+
+
+-- Only in a guild that runs the Ledger, the same as the tithe buttons
+hooksecurefunc("StaticPopup_Show", function(popup_name)
+    if popup_name ~= "GUILDBANK_DEPOSIT" or not shared.inConfiguredGuild() then
+        return
+    end
+
+    if deposit_warning == nil then
+        create_deposit_warning()
+    end
+
+    local deposit_popup = StaticPopup_FindVisible("GUILDBANK_DEPOSIT")
+    deposit_warning:SetParent(deposit_popup)
+    deposit_warning:ClearAllPoints()
+    deposit_warning:SetPoint("TOP", deposit_popup, "BOTTOM", 0, -4)
+    deposit_warning:Show()
+end)
+
+
+------------------------------------------------------------
 -- Buttons
 ------------------------------------------------------------
 
